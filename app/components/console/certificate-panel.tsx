@@ -5,6 +5,7 @@ import {
   Copy,
   FileCode,
   Globe,
+  KeyRound,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -44,6 +45,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { copyToClipboard, daysUntil, formatDate, formatDateTime } from "@/lib/utils";
+import { CertificateMaterialDialog } from "./certificate-material-dialog";
 import { NginxConfigDialog } from "./nginx-config-dialog";
 import type { Certificate, DeleteTarget, ManagedServer, PolicyItem } from "./types";
 
@@ -97,6 +99,7 @@ export function CertificatePanel({
   const [confirming, setConfirming] = useState<Certificate | null>(null);
   const [confirmDeployAll, setConfirmDeployAll] = useState(false);
   const [nginxConfigCert, setNginxConfigCert] = useState<Certificate | null>(null);
+  const [materialCert, setMaterialCert] = useState<Certificate | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
 
@@ -331,6 +334,7 @@ export function CertificatePanel({
                     onConfirmRefresh={setConfirming}
                     onDeploy={onDeploy}
                     onViewNginxConfig={setNginxConfigCert}
+                    onOpenMaterial={setMaterialCert}
                   />
                 ))
               )}
@@ -409,6 +413,13 @@ export function CertificatePanel({
         open={Boolean(nginxConfigCert)}
         onOpenChange={(open) => !open && setNginxConfigCert(null)}
       />
+
+      {/* Certificate Public/Private Key Material Dialog */}
+      <CertificateMaterialDialog
+        certificate={materialCert}
+        open={Boolean(materialCert)}
+        onOpenChange={(open) => !open && setMaterialCert(null)}
+      />
     </div>
   );
 }
@@ -427,6 +438,7 @@ function CertificateRow({
   onConfirmRefresh,
   onDeploy,
   onViewNginxConfig,
+  onOpenMaterial,
 }: Pick<
   CertificatePanelProps,
   "busy" | "onEdit" | "onDelete" | "onToggleStatus" | "ohttpsConfigured" | "onConfigureSettings" | "onViewSyncJob" | "onDeploy"
@@ -436,6 +448,7 @@ function CertificateRow({
   latestJob?: CertificatePanelProps["jobs"][number] | undefined;
   onConfirmRefresh: (certificate: Certificate) => void;
   onViewNginxConfig: (certificate: Certificate) => void;
+  onOpenMaterial: (certificate: Certificate) => void;
 }) {
   const [deploying, setDeploying] = useState(false);
 
@@ -663,7 +676,7 @@ function CertificateRow({
                 <MoreHorizontal className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44 text-xs">
+            <DropdownMenuContent align="end" className="w-48 text-xs">
               <DropdownMenuItem disabled={busy} onClick={() => onEdit(certificate)}>
                 <Pencil className="mr-2 size-3.5" />
                 <span>编辑与绑定节点</span>
@@ -671,6 +684,13 @@ function CertificateRow({
               <DropdownMenuItem onClick={() => onViewNginxConfig(certificate)}>
                 <FileCode className="mr-2 size-3.5" />
                 <span>Nginx 配置参考</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!certificate.currentVersionId}
+                onClick={() => onOpenMaterial(certificate)}
+              >
+                <KeyRound className="mr-2 size-3.5" />
+                <span>查看公钥与私钥</span>
               </DropdownMenuItem>
               {latestJob && (
                 <DropdownMenuItem onClick={() => onViewSyncJob(latestJob.id)}>

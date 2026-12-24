@@ -64,6 +64,20 @@ async function run() {
     })
   );
   assert.equal(proxiedCrossSite.status, 403);
+  const unauthMaterial = await middleware(
+    new NextRequest("http://web:3000/api/certificates/cert-m1/material", {
+      method: "POST",
+      headers: { origin: "https://certs.example.com" },
+    })
+  );
+  assert.equal(unauthMaterial.status, 401);
+  const crossSiteMaterial = await middleware(
+    new NextRequest("http://web:3000/api/certificates/cert-m1/material", {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+    })
+  );
+  assert.equal(crossSiteMaterial.status, 403);
   const healthMiddlewareRes = await middleware(new NextRequest("http://localhost/api/health"));
   assert.equal(healthMiddlewareRes.status, 200);
 

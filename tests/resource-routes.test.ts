@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 
 async function run() {
@@ -6,9 +10,11 @@ async function run() {
   const [
     { migrate },
     { db },
-    { certificateTargets, certificates, certificateVersions, deployments, deploymentTargets, logs, servers, settings },
-    { POST: postCertificate },
-    { PATCH: patchCertificate, DELETE: deleteCertificate },
+    { auditEvents, certificateTargets, certificates, certificateVersions, deployments, deploymentTargets, logs, servers, settings },
+    { CertificateStore },
+    { GET: getCertificates, POST: postCertificate },
+    { GET: getCertificate, PATCH: patchCertificate, DELETE: deleteCertificate },
+    { POST: postCertificateMaterial },
     { PATCH: patchServer, DELETE: deleteServer },
     { DELETE: deleteDeployment },
     { DELETE: clearDeployments },
@@ -16,8 +22,10 @@ async function run() {
     import("drizzle-orm/libsql/migrator"),
     import("../app/db"),
     import("../app/db/schema"),
+    import("../app/domain/certificate-store"),
     import("../app/api/certificates/route"),
     import("../app/api/certificates/[id]/route"),
+    import("../app/api/certificates/[id]/material/route"),
     import("../app/api/servers/[id]/route"),
     import("../app/api/deployments/[id]/route"),
     import("../app/api/deployments/route"),
@@ -184,6 +192,142 @@ async function run() {
   assert.equal(remaining.length, 2);
   assert.ok(remaining.some((d) => d.id === "dep-del-3"));
   assert.ok(remaining.every((d) => d.status !== "failed"));
+
+  // 5. On-demand certificate material route (public & private key)
+  const tempRoot = mkdtempSync(join(tmpdir(), "ohttps-cert-material-"));
+  const storageDir = join(tempRoot, "certs");
+  const previousStorageDir = process.env.CERTIFICATE_STORAGE_DIR;
+  process.env.CERTIFICATE_STORAGE_DIR = storageDir;
+  try {
+    const invalidKindRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "invalid" }),
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(invalidKindRes.status, 400);
+    assert.match(invalidKindRes.headers.get("cache-control") ?? "", /no-store/);
+
+    const emptyBodyRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(emptyBodyRes.status, 400);
+
+    const missingCertRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/does-not-exist/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "certificate" }),
+      }),
+      { params: Promise.resolve({ id: "does-not-exist" }) }
+    );
+    assert.equal(missingCertRes.status, 404);
+    assert.match(missingCertRes.headers.get("cache-control") ?? "", /no-store/);
+
+    const unsyncedRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "certificate" }),
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(unsyncedRes.status, 404);
+    assert.equal((await unsyncedRes.json()).error.code, "CERTIFICATE_NOT_SYNCED");
+
+    await db.update(certificates).set({ currentVersionId: "version-2" }).where(eq(certificates.id, "certificate-2"));
+    const missingCacheRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "certificate" }),
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(missingCacheRes.status, 404);
+    assert.equal((await missingCacheRes.json()).error.code, "CERTIFICATE_NOT_SYNCED");
+
+    const certFile = join(tempRoot, "cert.pem");
+    const keyFile = join(tempRoot, "key.pem");
+    execFileSync(
+      "openssl",
+      [
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", keyFile, "-out", certFile, "-days", "90",
+        "-subj", "/CN=test2.com", "-addext", "subjectAltName=DNS:test2.com",
+      ],
+      { stdio: "ignore" }
+    );
+    const certPem = readFileSync(certFile, "utf8");
+    const keyPem = readFileSync(keyFile, "utf8");
+    const store = new CertificateStore(storageDir);
+    await store.saveVersion("certificate-2", { certificatePem: certPem, privateKeyPem: keyPem });
+
+    const pubRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "certificate" }),
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(pubRes.status, 200);
+    assert.match(pubRes.headers.get("cache-control") ?? "", /no-store/);
+    const pubJson = await pubRes.json();
+    assert.equal(pubJson.data.kind, "certificate");
+    assert.ok(pubJson.data.pem.includes("BEGIN CERTIFICATE"));
+    assert.equal(pubJson.data.pem.includes("BEGIN PRIVATE KEY"), false);
+    assert.ok(pubJson.data.fingerprint);
+    assert.ok(pubJson.data.notBefore);
+    assert.ok(pubJson.data.notAfter);
+    assert.deepEqual(pubJson.data.sans, ["test2.com"]);
+
+    const keyRes = await postCertificateMaterial(
+      new Request("http://localhost/api/certificates/certificate-2/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "privateKey" }),
+      }),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    );
+    assert.equal(keyRes.status, 200);
+    assert.match(keyRes.headers.get("cache-control") ?? "", /no-store/);
+    const keyJson = await keyRes.json();
+    assert.equal(keyJson.data.kind, "privateKey");
+    assert.ok(keyJson.data.pem.includes("BEGIN PRIVATE KEY"));
+    assert.equal(keyJson.data.pem.includes("BEGIN CERTIFICATE"), false);
+
+    const audits = await db.select().from(auditEvents);
+    const pubAudit = audits.find((a) => a.action === "certificate.public_key_accessed" && a.objectId === "certificate-2");
+    const keyAudit = audits.find((a) => a.action === "certificate.private_key_accessed" && a.objectId === "certificate-2");
+    assert.ok(pubAudit);
+    assert.ok(keyAudit);
+    assert.equal(JSON.stringify(audits).includes("BEGIN PRIVATE KEY"), false);
+    assert.equal(JSON.stringify(audits).includes("BEGIN CERTIFICATE"), false);
+
+    const listText = await (await getCertificates()).text();
+    const detailText = await (await getCertificate(
+      new Request("http://localhost/api/certificates/certificate-2"),
+      { params: Promise.resolve({ id: "certificate-2" }) }
+    )).text();
+    for (const payload of [listText, detailText]) {
+      assert.equal(payload.includes("BEGIN PRIVATE KEY"), false);
+      assert.equal(payload.includes("BEGIN CERTIFICATE"), false);
+      assert.equal(payload.includes("certificatePem"), false);
+      assert.equal(payload.includes("privateKeyPem"), false);
+    }
+  } finally {
+    if (previousStorageDir === undefined) delete process.env.CERTIFICATE_STORAGE_DIR;
+    else process.env.CERTIFICATE_STORAGE_DIR = previousStorageDir;
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 
   console.log("resource CRUD and cascade delete tests passed");
 }

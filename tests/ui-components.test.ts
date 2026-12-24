@@ -10,6 +10,7 @@ import { Label } from "../app/components/ui/label";
 import { LoginForm } from "../app/components/login-form";
 import { queryKeys } from "../app/lib/api";
 import { queryDefaults } from "../app/lib/query-config";
+import { actionLabels } from "../app/components/activity/types";
 
 // 1. Verify that FormLabel throws when used outside of FormField
 assert.throws(
@@ -93,5 +94,30 @@ assert.ok(activityPanelSrc.includes("targets: updatedTargets"));
 const syncSheetSrc = fs.readFileSync(path.resolve("app/components/console/sync-task-sheet.tsx"), "utf-8");
 assert.ok(syncSheetSrc.includes("[taskId, hasTask, isTerminal, queryClient]"));
 assert.equal(syncSheetSrc.includes("[taskId, task?.status, queryClient]"), false);
+
+// 8. Certificate material view/copy contracts & audit labels
+assert.equal(actionLabels["certificate.public_key_accessed"], "复制/查看证书公钥");
+assert.equal(actionLabels["certificate.private_key_accessed"], "复制/查看证书私钥");
+
+const materialDialogSrc = fs.readFileSync(
+  path.resolve("app/components/console/certificate-material-dialog.tsx"),
+  "utf-8",
+);
+assert.ok(materialDialogSrc.includes("@/components/ui/dialog"), "CertificateMaterialDialog must use shadcn Dialog");
+assert.ok(materialDialogSrc.includes("@/components/ui/tabs"), "CertificateMaterialDialog must use shadcn Tabs");
+assert.ok(materialDialogSrc.includes("useState(false)"), "Private key must default to hidden");
+assert.ok(materialDialogSrc.includes("setPrivateKeyPem(null)"), "Private key must be cleared on close/change");
+assert.ok(materialDialogSrc.includes('loadMaterial(certificate.id, "certificate")'), "Dialog should auto-load public certificate only");
+assert.ok(materialDialogSrc.includes("复制公钥"));
+assert.ok(materialDialogSrc.includes("复制私钥"));
+
+const certPanelSrc = fs.readFileSync(
+  path.resolve("app/components/console/certificate-panel.tsx"),
+  "utf-8",
+);
+assert.ok(certPanelSrc.includes("查看公钥与私钥"));
+assert.equal(certPanelSrc.includes("复制证书公钥"), false);
+assert.equal(certPanelSrc.includes("复制证书私钥"), false);
+assert.ok(certPanelSrc.includes("CertificateMaterialDialog"));
 
 console.log("UI component contract tests passed");

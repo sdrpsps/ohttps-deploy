@@ -165,6 +165,8 @@ export const actionLabels: Record<string, string> = {
   "certificate.updated": "更新证书配置",
   "certificate.deleted": "删除证书",
   "certificate.refresh_requested": "发起证书同步",
+  "certificate.public_key_accessed": "复制/查看证书公钥",
+  "certificate.private_key_accessed": "复制/查看证书私钥",
   "deployment.created": "创建部署任务",
   "deployment.retried": "重试部署任务",
   "deployment.cancelled": "取消部署任务",

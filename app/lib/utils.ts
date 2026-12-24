@@ -65,3 +65,49 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export async function copyAsyncToClipboard(
+  loadText: () => Promise<string>,
+): Promise<{ ok: boolean; text?: string }> {
+  if (typeof window === "undefined") {
+    return { ok: false };
+  }
+
+  let resolvedText: string | undefined;
+  let loadFailed = false;
+  let loadError: unknown;
+
+  const textPromise = Promise.resolve().then(loadText).then(
+    (value) => {
+      resolvedText = value;
+      return value;
+    },
+    (error) => {
+      loadFailed = true;
+      loadError = error;
+      throw error;
+    },
+  );
+  // Prevent unhandled rejection when clipboard.write catches or ignores the promise internally.
+  textPromise.catch(() => undefined);
+
+  if (typeof ClipboardItem !== "undefined" && navigator?.clipboard?.write) {
+    try {
+      const item = new ClipboardItem({
+        "text/plain": textPromise.then((value) => new Blob([value], { type: "text/plain" })),
+      });
+      await navigator.clipboard.write([item]);
+      const text = resolvedText ?? (await textPromise);
+      return { ok: true, text };
+    } catch {
+      if (loadFailed) {
+        throw loadError;
+      }
+      // Fallback to copyToClipboard when Promise-based ClipboardItem write is unsupported or blocked.
+    }
+  }
+
+  const text = await textPromise;
+  const ok = await copyToClipboard(text);
+  return { ok, text };
+}
